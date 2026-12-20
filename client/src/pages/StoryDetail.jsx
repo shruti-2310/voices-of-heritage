@@ -1,0 +1,140 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { api, mediaSrc } from '../api';
+import { useAuth } from '../AuthContext';
+import { StatusBadge, Stars, fmtDate } from '../components/StoryCard';
+
+function Rating({ story, user, onRated }) {
+  const [hover, setHover] = useState(0);
+  const [msg, setMsg] = useState('');
+  const own = user && story.user_id === user.id;
+
+  const rate = async (stars) => {
+    setMsg('');
+    try { onRated(await api(`/stories/${story.id}/rate`, { method: 'POST', body: { stars } })); setMsg('Thank you for your feedback!'); }
+    catch (e) { setMsg(e.message); }
+  };
+
+  return (
+    <div className="rating-box">
+      <div><strong>Rating:</strong> <Stars value={story.avg_rating} count={story.rating_count} /></div>
+      {!user && <p className="muted">Login to rate this story.</p>}
+      {own && <p className="muted">You cannot rate your own story.</p>}
+      {user && !own && (
+        <>
+          <p className="muted" style={{ margin: '.4rem 0 0' }}>{story.my_rating ? 'Your rating (click to change):' : 'How did you like this story?'}</p>
+          <div className="star-pick" onMouseLeave={() => setHover(0)}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button key={n} type="button" aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                className={n <= (hover || story.my_rating || 0) ? 'on' : ''}
+                onMouseEnter={() => setHover(n)} onClick={() => rate(n)}>★</button>
+            ))}
+          </div>
+          {msg && <p className="muted" role="status">{msg}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function StoryDetail() {
+  const { id } = useParams();
+  const { user } = useAuth();
+  const nav = useNavigate();
+  const [story, setStory] = useState(null);
+  const [error, setError] = useState('');
+  const counted = useRef(false);
+
+  useEffect(() => {
+    counted.current = false;
+    setStory(null);
+    api(`/stories/${id}`)
+      .then((d) => {
+        setStory(d.story);
+        const key = `voh_viewed_${id}`;
+        if (d.story.status === 'approved' && !sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, '1');
+          api(`/stories/${id}/view`, { method: 'POST' }).catch(() => {});
+        }
+      })
+      .catch((e) => setError(e.message));
+  }, [id, user?.id]);
+
+  const onPlay = () => {
+    if (counted.current || story?.status !== 'approved') return;
+    counted.current = true;
+    api(`/stories/${id}/play`, { method: 'POST' }).catch(() => {});
+  };
+
+  const remove = async () => {
+    if (!confirm('Delete this story permanently? This cannot be undone.')) return;
+    try { await api(`/stories/${id}`, { method: 'DELETE' }); nav('/dashboard'); } catch (e) { setError(e.message); }
+  };
+
+  if (error) {
+    return (
+      <div className="container page narrow">
+        <div className="card center">
+          <div className="big-icon">🔍</div>
+          <h2>{error}</h2>
+          <Link to="/stories" className="btn btn-primary">Browse stories</Link>
+        </div>
+      </div>
+    );
+  }
+  if (!story) return <div className="container page"><p className="muted">Loading…</p></div>;
+
+  const isOwner = user && story.user_id === user.id;
+  const Player = story.media_type === 'video' ? 'video' : 'audio';
+
+  return (
+    <div className="container page narrow">
+      <p><Link to="/stories">← All stories</Link></p>
+
+      {story.status !== 'approved' && (
+        <div className={`alert ${story.status === 'rejected' ? 'alert-error' : 'alert-warn'}`}>
+          <StatusBadge status={story.status} />{' '}
+          {story.status === 'pending' ? 'Only you and the admins can see this until it is approved.' : story.admin_note}
+        </div>
+      )}
+
+      <article className="card">
+        <h1>{story.title}</h1>
+        <p className="story-meta">
+          {[story.region, story.language, story.theme].filter(Boolean).join(' · ')}
+        </p>
+
+        <Player
+          src={mediaSrc(story)} controls preload="metadata" onPlay={onPlay}
+          className={story.media_type === 'video' ? 'media-box' : 'audio-player'}
+        />
+
+        {story.description && <p className="story-desc">{story.description}</p>}
+
+        <dl className="facts">
+          {story.narrator_name && <><dt>Narrator</dt><dd>{story.narrator_name}{story.narrator_age_group ? ` (${story.narrator_age_group})` : ''}</dd></>}
+          <dt>Shared by</dt><dd>{story.contributor_name}</dd>
+          <dt>Added on</dt><dd>{fmtDate(story.created_at)}</dd>
+          <dt>Engagement</dt><dd>▶ {story.plays} plays · 👁 {story.views} views</dd>
+        </dl>
+
+        {story.status === 'approved' && (
+          <Rating story={story} user={user} onRated={(r) => setStory({ ...story, ...r })} />
+        )}
+
+        {story.tags.length > 0 && (
+          <div className="tags">
+            {story.tags.map((t) => <Link key={t} to={`/stories?tag=${encodeURIComponent(t)}`} className="tag">#{t}</Link>)}
+          </div>
+        )}
+
+        {isOwner && (
+          <div className="hero-actions">
+            <Link to={`/stories/${story.id}/edit`} className="btn btn-outline">Edit details</Link>
+            <button className="btn btn-outline" onClick={remove}>Delete</button>
+          </div>
+        )}
+      </article>
+    </div>
+  );
+}

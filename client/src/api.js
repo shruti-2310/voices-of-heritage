@@ -1,0 +1,33 @@
+const TOKEN_KEY = 'voh_token';
+
+export const getToken = () => localStorage.getItem(TOKEN_KEY);
+export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
+
+// Player URL for a story. Unpublished media needs the login token in the URL
+// (<audio>/<video> cannot send headers); published media stays tokenless/public.
+export function mediaSrc(story) {
+  const token = getToken();
+  if (!story || story.status === 'approved' || !token) return story?.media_url;
+  return `${story.media_url}?token=${encodeURIComponent(token)}`;
+}
+
+export async function api(path, { method = 'GET', body, formData } = {}) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body) headers['Content-Type'] = 'application/json';
+
+  let res;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers,
+      body: formData || (body ? JSON.stringify(body) : undefined),
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Please check that it is running.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
+}
