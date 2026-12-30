@@ -75,7 +75,7 @@ Admin accounts cannot be self-registered; they are created by the seed script.
 ### 7.2 Story submission
 | ID | Requirement |
 |---|---|
-| F-10 | Upload an audio or video file (max 200 MB) |
+| F-10 | Upload an audio or video file (max 100 MB) |
 | F-11 | Record audio or video directly in the browser, with timer and playback before submitting |
 | F-12 | Metadata: title (required), description, region, language, theme, tags |
 | F-13 | Narrator details: name and optional age group |
@@ -119,9 +119,9 @@ Admin accounts cannot be self-registered; they are created by the seed script.
 |---|---|---|
 | Usability | Easy for elderly contributors | 18 px base font, large buttons and inputs, high contrast, visible focus outlines, three-step upload form, plain language |
 | Responsive | Mobile, tablet, desktop | Responsive CSS with mobile menu; grids collapse on small screens |
-| Security | Secure media storage | Media is served only through `/api/media/:file`, which checks permissions: published = public, pending/rejected = owner and admin only. Filenames are random UUIDs; lookups are by exact stored name (no path traversal). Role checks on every protected API. |
+| Security | Secure media storage | Media is opened through `/api/media/:file`, which checks permissions: published files redirect to a signed cloud URL; pending/rejected files are streamed only to the owner and admins. Cloud files are private and need a server-signed URL. Role checks on every protected API. |
 | Performance | Fast playback and search | HTTP Range support (seeking), indexed status/user columns, paginated queries |
-| Scalability | Scalable storage architecture | All media access goes through one storage layer (`server/src/storage.js`); moving to S3/Cloudinary means replacing that file only |
+| Scalability | Scalable storage architecture | Media is stored in Cloudinary through one storage layer (`server/src/storage.js`); data is in managed PostgreSQL |
 | Accessibility | | Labelled form fields, ARIA labels on icon buttons, keyboard-reachable controls |
 
 ## 9. Key performance indicators
@@ -148,9 +148,9 @@ The overview also shows stories by language, region and theme, and the five most
 |---|---|
 | Frontend | React 18, React Router, Vite, HTML5/CSS3/JavaScript |
 | Backend | Node.js, Express |
-| Database | SQLite (built-in `node:sqlite`) |
+| Database | PostgreSQL (Neon) |
 | Auth | JWT, bcrypt |
-| Media | Local `uploads/` via storage layer (multer for upload) |
+| Media | Cloudinary via storage layer (multer for upload) |
 
 **Pages (10):** Home · About & Guidelines · Login · Register · Story archive · Story detail · Share a Story (upload/record) · My Stories · Edit story · Admin dashboard (Overview, Review queue, All stories, Categories & tags, Users).
 
@@ -164,7 +164,7 @@ The overview also shows stories by language, region and theme, and the five most
 | Contributor | `POST /api/stories`, `GET /api/stories/mine`, `PUT /api/stories/:id`, `DELETE /api/stories/:id` |
 | Admin | `GET /api/admin/stats`, `GET /api/admin/stories`, `PATCH /api/admin/stories/:id/review`, `POST/DELETE /api/admin/categories`, `GET/POST/DELETE /api/admin/tags`, `GET /api/admin/users`, `PATCH /api/admin/users/:id` |
 
-**Deviation from the suggested stack:** the brief suggests MongoDB or PostgreSQL. SQLite was chosen for zero-setup local development. The data layer is plain SQL, so moving to PostgreSQL before deployment is straightforward.
+The stack follows the brief: React, Node.js, Express and PostgreSQL.
 
 ## 12. Assumptions and constraints
 
@@ -189,11 +189,11 @@ The overview also shows stories by language, region and theme, and the five most
 
 | Risk | Mitigation |
 |---|---|
-| Large media files fill storage | 200 MB upload limit; cloud storage planned |
+| Large media files fill storage | 100 MB upload limit; monitor cloud storage quota |
 | Inappropriate or inauthentic content | Mandatory manual review before publishing; unpublish/delete available |
 | Contributors unfamiliar with technology | Simple three-step form, browser recording, clear guidance page |
 | Narrator withdraws consent | Contributors and admins can delete a story, including its file |
-| Loss of data | Backups of the database file and `uploads/` folder required once live |
+| Loss of data | Database backups and a copy of cloud media required once live |
 
 ## 15. Testing summary
 
@@ -204,9 +204,8 @@ The overview also shows stories by language, region and theme, and the five most
 
 1. Host the React build on Vercel or Netlify.
 2. Host the Express API on Render, Railway or AWS.
-3. Move media to S3 or Cloudinary (replace `storage.js`).
-4. Move the database to PostgreSQL or a persistent volume; schedule backups.
-5. Set a strong `JWT_SECRET`, change the seeded admin password, enable HTTPS and restrict CORS to the live domain.
+3. Use the existing PostgreSQL (Neon) and Cloudinary services; schedule backups.
+4. Set a strong `JWT_SECRET`, change the seeded admin password, enable HTTPS and restrict CORS to the live domain.
 
 ## 17. Future enhancements
 

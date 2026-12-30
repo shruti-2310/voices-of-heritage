@@ -2,31 +2,34 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const db = require('../db');
+const storage = require('../storage');
 const { requireAuth, optionalAuth, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
-const storageLayer = require('../storage');
-const UPLOAD_DIR = storageLayer.UPLOAD_DIR;
-const MAX_MB = 200;
+const MAX_MB = 100; // Cloudinary free plan limit for audio/video
 
-const storage = multer.diskStorage({
-  destination: UPLOAD_DIR,
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.webm';
-    cb(null, `${crypto.randomUUID()}${ext}`);
-  },
-});
-
+// Uploads land in the OS temp folder first, are validated, then sent to cloud storage
 const upload = multer({
-  storage,
+  storage: multer.diskStorage({
+    destination: os.tmpdir(),
+    filename: (req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase().replace(/[^.a-z0-9]/g, '') || '.webm';
+      cb(null, `voh-${crypto.randomUUID()}${ext}`);
+    },
+  }),
   limits: { fileSize: MAX_MB * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     if (/^(audio|video)\//.test(file.mimetype)) return cb(null, true);
     cb(new Error('Only audio or video files are allowed'));
   },
 });
+
+// Story ids must be numbers
+router.param('id', (req, res, next, value) =>
+  /^\d{1,9}$/.test(value) ? next() : res.status(404).json({ error: 'Story not found' }));
 
 function clean(v, max = 500) {
   const s = (v ?? '').toString().trim();
@@ -35,44 +38,40 @@ function clean(v, max = 500) {
 
 const BASE_SELECT = `
   SELECT s.*, u.name AS contributor_name,
-    (SELECT group_concat(t.name, ',') FROM story_tags st JOIN tags t ON t.id = st.tag_id WHERE st.story_id = s.id) AS tags,
+    (SELECT string_agg(t.name, ',') FROM story_tags st JOIN tags t ON t.id = st.tag_id WHERE st.story_id = s.id) AS tags,
     (SELECT ROUND(AVG(stars), 1) FROM ratings r WHERE r.story_id = s.id) AS avg_rating,
     (SELECT COUNT(*) FROM ratings r WHERE r.story_id = s.id) AS rating_count
   FROM stories s JOIN users u ON u.id = s.user_id`;
 
+const isPrivileged = (viewer, row) => !!viewer && (viewer.role === 'admin' || viewer.id === row.user_id);
+
 // Shape a DB row for the API. Admin notes/ownership info only for owner or admin.
 function shape(row, viewer) {
   if (!row) return null;
-  const { tags, ...rest } = row;
-  const privileged = viewer && (viewer.role === 'admin' || viewer.id === row.user_id);
-  if (!privileged) { delete rest.admin_note; delete rest.user_id; }
-  delete rest.media_path;
-  return { ...rest, media_url: storageLayer.mediaUrl(row.media_path), tags: tags ? tags.split(',') : [] };
+  const { tags, media_path, ...rest } = row;
+  if (!isPrivileged(viewer, row)) { delete rest.admin_note; delete rest.user_id; }
+  return { ...rest, media_url: storage.mediaUrl(media_path), tags: tags ? tags.split(',') : [] };
 }
 
-function saveTags(storyId, raw) {
-  db.prepare('DELETE FROM story_tags WHERE story_id = ?').run(storyId);
-  const tags = [...new Set(String(raw || '').split(',').map((t) => t.trim().toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 10);
-  for (const t of tags) {
-    db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').run(t);
-    const tag = db.prepare('SELECT id FROM tags WHERE name = ?').get(t);
-    db.prepare('INSERT OR IGNORE INTO story_tags (story_id, tag_id) VALUES (?,?)').run(storyId, tag.id);
+async function saveTags(t, storyId, raw) {
+  await t.run('DELETE FROM story_tags WHERE story_id = ?', storyId);
+  const tags = [...new Set(String(raw || '').split(',').map((x) => x.trim().toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 10);
+  for (const name of tags) {
+    await t.run('INSERT INTO tags (name) VALUES (?) ON CONFLICT DO NOTHING', name);
+    await t.run('INSERT INTO story_tags (story_id, tag_id) SELECT ?::int, id FROM tags WHERE name = ? ON CONFLICT DO NOTHING', storyId, name);
   }
 }
 
 // Public: archive numbers for the home page
-router.get('/public-stats', (req, res) => {
-  const one = (sql) => db.prepare(sql).get().n;
-  res.json({
-    stories: one("SELECT COUNT(*) n FROM stories WHERE status='approved'"),
-    contributors: one("SELECT COUNT(DISTINCT user_id) n FROM stories WHERE status='approved'"),
-    languages: one("SELECT COUNT(DISTINCT language) n FROM stories WHERE status='approved' AND language IS NOT NULL"),
-    plays: one("SELECT COALESCE(SUM(plays),0) n FROM stories WHERE status='approved'"),
-  });
+router.get('/public-stats', async (req, res) => {
+  res.json(await db.get(
+    `SELECT COUNT(*) AS stories, COUNT(DISTINCT user_id) AS contributors,
+            COUNT(DISTINCT language) AS languages, COALESCE(SUM(plays), 0) AS plays
+     FROM stories WHERE status = 'approved'`));
 });
 
 // Public: search & filter approved stories
-router.get('/stories', (req, res) => {
+router.get('/stories', async (req, res) => {
   const { q, region, language, theme, type, tag, sort = 'newest' } = req.query;
   const page = Math.max(1, parseInt(req.query.page) || 1);
   const limit = Math.min(48, Math.max(1, parseInt(req.query.limit) || 12));
@@ -81,8 +80,8 @@ router.get('/stories', (req, res) => {
   const args = [];
   if (q && String(q).trim()) {
     const like = `%${String(q).trim()}%`;
-    where.push(`(s.title LIKE ? OR s.description LIKE ? OR s.narrator_name LIKE ? OR s.region LIKE ?
-      OR EXISTS (SELECT 1 FROM story_tags st JOIN tags t ON t.id = st.tag_id WHERE st.story_id = s.id AND t.name LIKE ?))`);
+    where.push(`(s.title ILIKE ? OR s.description ILIKE ? OR s.narrator_name ILIKE ? OR s.region ILIKE ?
+      OR EXISTS (SELECT 1 FROM story_tags st JOIN tags t ON t.id = st.tag_id WHERE st.story_id = s.id AND t.name ILIKE ?))`);
     args.push(like, like, like, like, like);
   }
   if (region) { where.push('s.region = ?'); args.push(region); }
@@ -94,164 +93,152 @@ router.get('/stories', (req, res) => {
     args.push(String(tag).toLowerCase());
   }
 
-  const order = { newest: 's.created_at DESC, s.id DESC', oldest: 's.created_at ASC, s.id ASC', popular: '(s.plays + s.views) DESC, s.id DESC',
-    rating: '(SELECT COALESCE(AVG(stars), 0) FROM ratings r WHERE r.story_id = s.id) DESC, s.id DESC' }[sort] || 's.created_at DESC';
+  const order = {
+    newest: 's.created_at DESC, s.id DESC',
+    oldest: 's.created_at ASC, s.id ASC',
+    popular: '(s.plays + s.views) DESC, s.id DESC',
+    rating: '(SELECT COALESCE(AVG(stars), 0) FROM ratings r WHERE r.story_id = s.id) DESC, s.id DESC',
+  }[sort] || 's.created_at DESC, s.id DESC';
   const clause = where.join(' AND ');
-  const total = db.prepare(`SELECT COUNT(*) n FROM stories s WHERE ${clause}`).get(...args).n;
-  const rows = db.prepare(`${BASE_SELECT} WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args, limit, (page - 1) * limit);
 
-  res.json({ stories: rows.map((r) => shape(r, null)), total, page, pages: Math.max(1, Math.ceil(total / limit)) });
+  const [count, rows] = await Promise.all([
+    db.get(`SELECT COUNT(*) AS n FROM stories s WHERE ${clause}`, ...args),
+    db.all(`${BASE_SELECT} WHERE ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`, ...args, limit, (page - 1) * limit),
+  ]);
+  res.json({ stories: rows.map((r) => shape(r, null)), total: count.n, page, pages: Math.max(1, Math.ceil(count.n / limit)) });
 });
 
 // Contributor: own stories (any status)
-router.get('/stories/mine', requireAuth, requireRole('contributor'), (req, res) => {
-  const rows = db.prepare(`${BASE_SELECT} WHERE s.user_id = ? ORDER BY s.created_at DESC, s.id DESC`).all(req.user.id);
+router.get('/stories/mine', requireAuth, requireRole('contributor'), async (req, res) => {
+  const rows = await db.all(`${BASE_SELECT} WHERE s.user_id = ? ORDER BY s.created_at DESC, s.id DESC`, req.user.id);
   res.json({ stories: rows.map((r) => shape(r, req.user)) });
 });
 
 // One story. Approved = public. Pending/rejected = owner or admin only.
-router.get('/stories/:id', optionalAuth, (req, res) => {
-  const row = db.prepare(`${BASE_SELECT} WHERE s.id = ?`).get(req.params.id);
-  const allowed = row && (row.status === 'approved' || (req.user && (req.user.role === 'admin' || req.user.id === row.user_id)));
-  if (!allowed) return res.status(404).json({ error: 'Story not found' });
+router.get('/stories/:id', optionalAuth, async (req, res) => {
+  const row = await db.get(`${BASE_SELECT} WHERE s.id = ?`, req.params.id);
+  if (!row || (row.status !== 'approved' && !isPrivileged(req.user, row))) return res.status(404).json({ error: 'Story not found' });
   const story = shape(row, req.user);
-  story.my_rating = req.user
-    ? db.prepare('SELECT stars FROM ratings WHERE story_id = ? AND user_id = ?').get(row.id, req.user.id)?.stars ?? null
-    : null;
+  const mine = req.user ? await db.get('SELECT stars FROM ratings WHERE story_id = ? AND user_id = ?', row.id, req.user.id) : null;
+  story.my_rating = mine?.stars ?? null;
   res.json({ story });
 });
 
 // Any logged-in user can rate a published story 1-5 (not their own). Rating again updates it.
-router.post('/stories/:id/rate', requireAuth, (req, res) => {
+router.post('/stories/:id/rate', requireAuth, async (req, res) => {
   const stars = Number(req.body?.stars);
   if (!Number.isInteger(stars) || stars < 1 || stars > 5) return res.status(400).json({ error: 'Rating must be 1 to 5 stars' });
-  const row = db.prepare("SELECT id, user_id FROM stories WHERE id = ? AND status = 'approved'").get(req.params.id);
+  const row = await db.get("SELECT id, user_id FROM stories WHERE id = ? AND status = 'approved'", req.params.id);
   if (!row) return res.status(404).json({ error: 'Story not found' });
   if (row.user_id === req.user.id) return res.status(403).json({ error: 'You cannot rate your own story' });
 
-  db.prepare(
+  await db.run(
     `INSERT INTO ratings (story_id, user_id, stars) VALUES (?,?,?)
-     ON CONFLICT(story_id, user_id) DO UPDATE SET stars = excluded.stars, created_at = CURRENT_TIMESTAMP`
-  ).run(row.id, req.user.id, stars);
-  const agg = db.prepare('SELECT ROUND(AVG(stars),1) AS avg_rating, COUNT(*) AS rating_count FROM ratings WHERE story_id = ?').get(row.id);
+     ON CONFLICT (story_id, user_id) DO UPDATE SET stars = excluded.stars, created_at = ${db.NOW}`,
+    row.id, req.user.id, stars);
+  const agg = await db.get('SELECT ROUND(AVG(stars), 1) AS avg_rating, COUNT(*) AS rating_count FROM ratings WHERE story_id = ?', row.id);
   res.json({ ...agg, my_rating: stars });
 });
 
 // Media files: approved = public; pending/rejected = owner or admin only.
-// Looked up by exact stored filename, so no path tricks are possible.
-router.get('/media/:file', optionalAuth, (req, res) => {
-  const row = db.prepare('SELECT user_id, status FROM stories WHERE media_path = ?').get(req.params.file);
-  const allowed = row && (row.status === 'approved' || (req.user && (req.user.role === 'admin' || req.user.id === row.user_id)));
-  if (!allowed) return res.status(404).json({ error: 'File not found' });
-  storageLayer.send(res, req.params.file);
+// Looked up by exact stored name, so no path tricks are possible.
+router.get('/media/:file', optionalAuth, async (req, res) => {
+  const row = await db.get('SELECT user_id, status FROM stories WHERE media_path = ?', req.params.file);
+  if (!row || (row.status !== 'approved' && !isPrivileged(req.user, row))) return res.status(404).json({ error: 'File not found' });
+  await storage.send(req, res, req.params.file, row.status === 'approved');
 });
 
 // Engagement counters (approved stories only)
-router.post('/stories/:id/view', (req, res) => {
-  db.prepare("UPDATE stories SET views = views + 1 WHERE id = ? AND status = 'approved'").run(req.params.id);
+router.post('/stories/:id/view', async (req, res) => {
+  await db.run("UPDATE stories SET views = views + 1 WHERE id = ? AND status = 'approved'", req.params.id);
   res.json({ ok: true });
 });
-router.post('/stories/:id/play', (req, res) => {
-  db.prepare("UPDATE stories SET plays = plays + 1 WHERE id = ? AND status = 'approved'").run(req.params.id);
+router.post('/stories/:id/play', async (req, res) => {
+  await db.run("UPDATE stories SET plays = plays + 1 WHERE id = ? AND status = 'approved'", req.params.id);
   res.json({ ok: true });
 });
 
 // Owner edits details. Any edit sends the story back for review.
-router.put('/stories/:id', requireAuth, requireRole('contributor'), (req, res) => {
-  const row = db.prepare('SELECT * FROM stories WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+router.put('/stories/:id', requireAuth, requireRole('contributor'), async (req, res) => {
+  const row = await db.get('SELECT id FROM stories WHERE id = ? AND user_id = ?', req.params.id, req.user.id);
   if (!row) return res.status(404).json({ error: 'Story not found' });
   const b = req.body || {};
   const title = clean(b.title, 150);
   if (!title) return res.status(400).json({ error: 'Story title is required' });
 
-  try {
-    db.exec('BEGIN');
-    db.prepare(
+  await db.tx(async (t) => {
+    await t.run(
       `UPDATE stories SET title=?, description=?, region=?, language=?, theme=?, narrator_name=?, narrator_age_group=?,
-       status='pending', admin_note=NULL, reviewed_at=NULL WHERE id=?`
-    ).run(title, clean(b.description, 3000), clean(b.region, 100), clean(b.language, 100), clean(b.theme, 100),
+       status='pending', admin_note=NULL, reviewed_at=NULL WHERE id=?`,
+      title, clean(b.description, 3000), clean(b.region, 100), clean(b.language, 100), clean(b.theme, 100),
       clean(b.narrator_name, 100), clean(b.narrator_age_group, 50), row.id);
-    saveTags(row.id, b.tags);
-    db.exec('COMMIT');
-  } catch (e) {
-    try { db.exec('ROLLBACK'); } catch {}
-    console.error(e);
-    return res.status(500).json({ error: 'Could not update the story' });
-  }
-  res.json({ story: shape(db.prepare(`${BASE_SELECT} WHERE s.id = ?`).get(row.id), req.user) });
+    await saveTags(t, row.id, b.tags);
+  });
+  res.json({ story: shape(await db.get(`${BASE_SELECT} WHERE s.id = ?`, row.id), req.user) });
 });
 
 // Owner (or admin) deletes a story and its media file
-router.delete('/stories/:id', requireAuth, (req, res) => {
-  const row = db.prepare('SELECT * FROM stories WHERE id = ?').get(req.params.id);
-  if (!row || (req.user.role !== 'admin' && row.user_id !== req.user.id)) {
-    return res.status(404).json({ error: 'Story not found' });
-  }
-  db.prepare('DELETE FROM stories WHERE id = ?').run(row.id);
-  storageLayer.remove(row.media_path);
+router.delete('/stories/:id', requireAuth, async (req, res) => {
+  const row = await db.get('SELECT * FROM stories WHERE id = ?', req.params.id);
+  if (!row || !isPrivileged(req.user, row)) return res.status(404).json({ error: 'Story not found' });
+  await db.run('DELETE FROM stories WHERE id = ?', row.id);
+  await storage.remove(row.media_path);
   res.json({ ok: true });
 });
 
 // Public: dropdown options (regions, languages, themes)
-router.get('/categories', (req, res) => {
-  const rows = db.prepare('SELECT id, type, name FROM categories ORDER BY name').all();
+router.get('/categories', async (req, res) => {
+  const rows = await db.all('SELECT id, type, name FROM categories ORDER BY name');
   const out = { region: [], language: [], theme: [] };
   rows.forEach((r) => out[r.type].push({ id: r.id, name: r.name }));
   res.json(out);
 });
 
 // Contributor: submit a story for review
-router.post('/stories', requireAuth, requireRole('contributor'), upload.single('media'), (req, res) => {
+router.post('/stories', requireAuth, requireRole('contributor'), upload.single('media'), async (req, res) => {
   const file = req.file;
-  const fail = (code, msg) => {
-    if (file) fs.unlink(file.path, () => {});
-    return res.status(code).json({ error: msg });
-  };
-
   if (!file) return res.status(400).json({ error: 'Please record or choose an audio/video file' });
+  const dropTemp = () => fs.rm(file.path, { force: true }, () => {});
+  const fail = (code, msg) => { dropTemp(); return res.status(code).json({ error: msg }); };
 
-  const b = req.body;
+  const b = req.body || {};
   const title = clean(b.title, 150);
   if (!title) return fail(400, 'Story title is required');
-  if (!['1', 'true', 'on'].includes(String(b.consent))) {
-    return fail(400, 'Narrator consent is required before submitting');
-  }
+  if (!['1', 'true', 'on'].includes(String(b.consent))) return fail(400, 'Narrator consent is required before submitting');
 
   const media_type = file.mimetype.startsWith('video/') && b.media_type !== 'audio' ? 'video' : 'audio';
 
-  const tx = { id: null };
+  let stored;
   try {
-    db.exec('BEGIN');
-    const info = db
-      .prepare(
+    stored = await storage.upload(file.path);
+  } catch (e) {
+    console.error('Upload failed:', e.message);
+    return fail(e.http_code === 400 ? 400 : 502,
+      e.http_code === 400 ? 'This file could not be read as audio or video' : 'Could not store the file. Please try again.');
+  }
+  dropTemp();
+
+  let id;
+  try {
+    id = await db.tx(async (t) => {
+      const row = await t.get(
         `INSERT INTO stories
          (user_id, title, description, media_path, media_type, region, language, theme,
           narrator_name, narrator_age_group, consent_given)
-         VALUES (?,?,?,?,?,?,?,?,?,?,1)`
-      )
-      .run(
-        req.user.id, title, clean(b.description, 3000), file.filename, media_type,
+         VALUES (?,?,?,?,?,?,?,?,?,?,1) RETURNING id`,
+        req.user.id, title, clean(b.description, 3000), stored, media_type,
         clean(b.region, 100), clean(b.language, 100), clean(b.theme, 100),
-        clean(b.narrator_name, 100), clean(b.narrator_age_group, 50)
-      );
-    tx.id = Number(info.lastInsertRowid);
-
-    const tags = [...new Set(String(b.tags || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 10);
-    for (const t of tags) {
-      db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').run(t.slice(0, 40));
-      const tag = db.prepare('SELECT id FROM tags WHERE name = ?').get(t.slice(0, 40));
-      db.prepare('INSERT OR IGNORE INTO story_tags (story_id, tag_id) VALUES (?,?)').run(tx.id, tag.id);
-    }
-    db.exec('COMMIT');
+        clean(b.narrator_name, 100), clean(b.narrator_age_group, 50));
+      await saveTags(t, row.id, b.tags);
+      return row.id;
+    });
   } catch (e) {
-    try { db.exec('ROLLBACK'); } catch {}
     console.error(e);
-    return fail(500, 'Could not save the story');
+    await storage.remove(stored);
+    return res.status(500).json({ error: 'Could not save the story' });
   }
 
-  res.status(201).json({
-    story: db.prepare('SELECT id, title, media_type, status, created_at FROM stories WHERE id = ?').get(tx.id),
-  });
+  res.status(201).json({ story: await db.get('SELECT id, title, media_type, status, created_at FROM stories WHERE id = ?', id) });
 });
 
 module.exports = router;

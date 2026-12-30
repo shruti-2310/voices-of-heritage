@@ -3,12 +3,17 @@ const TOKEN_KEY = 'voh_token';
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
+// Backend address. Empty in local dev (Vite proxies /api); set VITE_API_URL when the API is on another host.
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
 // Player URL for a story. Unpublished media needs the login token in the URL
 // (<audio>/<video> cannot send headers); published media stays tokenless/public.
 export function mediaSrc(story) {
+  if (!story) return undefined;
+  const url = `${API_BASE}${story.media_url}`;
   const token = getToken();
-  if (!story || story.status === 'approved' || !token) return story?.media_url;
-  return `${story.media_url}?token=${encodeURIComponent(token)}`;
+  if (story.status === 'approved' || !token) return url;
+  return `${url}?token=${encodeURIComponent(token)}`;
 }
 
 export async function api(path, { method = 'GET', body, formData } = {}) {
@@ -19,7 +24,7 @@ export async function api(path, { method = 'GET', body, formData } = {}) {
 
   let res;
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(`${API_BASE}/api${path}`, {
       method,
       headers,
       body: formData || (body ? JSON.stringify(body) : undefined),

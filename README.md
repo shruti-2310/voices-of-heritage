@@ -5,13 +5,13 @@ Full requirements: [docs/PRD.md](docs/PRD.md).
 
 ## Run locally
 
-Needs Node.js 22+ (uses the built-in `node:sqlite`).
+Needs Node.js 22+, a PostgreSQL database (e.g. [Neon](https://neon.tech)) and a [Cloudinary](https://cloudinary.com) account for audio/video storage.
 
 ```bash
 # Terminal 1 – backend (http://localhost:5000)
 cd server
 npm install
-copy .env.example .env   # then edit .env (JWT_SECRET, admin password)
+copy .env.example .env   # then edit .env (JWT_SECRET, admin password, DATABASE_URL, CLOUDINARY_URL)
 npm run seed        # creates the admin user and default categories (first time only)
 npm run dev
 
@@ -41,9 +41,9 @@ Demo stories are placeholder tones, not real oral histories. Do not use them in 
 ## Structure
 
 ```
-server/   Express API, SQLite database (heritage.db), uploads/
+server/   Express API (PostgreSQL + Cloudinary)
 client/   React (Vite) app
 docs/     PRD
 ```
 
-Media is accessed only through `server/src/storage.js`; swap that file to move to S3/Cloudinary.
+Media is stored in Cloudinary and accessed only through `server/src/storage.js`. Maximum upload size is 100 MB.

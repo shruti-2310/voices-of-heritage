@@ -95,7 +95,7 @@ export default function Upload() {
 
           {mode === 'file' ? (
             <>
-              <label htmlFor="file">Audio or video file <small>(max 200 MB)</small></label>
+              <label htmlFor="file">Audio or video file <small>(max 100 MB)</small></label>
               <input id="file" type="file" accept="audio/*,video/*" onChange={pickFile} />
               {media && <p className="muted">Selected: {media.file.name} ({(media.file.size / 1048576).toFixed(1)} MB)</p>}
             </>
