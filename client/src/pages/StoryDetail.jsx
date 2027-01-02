@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, mediaSrc } from '../api';
 import { useAuth } from '../AuthContext';
 import { StatusBadge, Stars, fmtDate } from '../components/StoryCard';
+import Waveform from '../components/Waveform';
+import StoryCard from '../components/StoryCard';
 
 function Rating({ story, user, onRated }) {
   const [hover, setHover] = useState(0);
@@ -43,14 +45,22 @@ export default function StoryDetail() {
   const nav = useNavigate();
   const [story, setStory] = useState(null);
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState(0);
+  const [related, setRelated] = useState([]);
   const counted = useRef(false);
 
   useEffect(() => {
     counted.current = false;
     setStory(null);
+    setProgress(0);
     api(`/stories/${id}`)
       .then((d) => {
         setStory(d.story);
+        if (d.story.status === 'approved' && d.story.region) {
+          api(`/stories?region=${encodeURIComponent(d.story.region)}&limit=5`)
+            .then((r) => setRelated(r.stories.filter((x) => String(x.id) !== String(id)).slice(0, 3)))
+            .catch(() => setRelated([]));
+        } else setRelated([]);
         const key = `voh_viewed_${id}`;
         if (d.story.status === 'approved' && !sessionStorage.getItem(key)) {
           sessionStorage.setItem(key, '1');
@@ -75,7 +85,7 @@ export default function StoryDetail() {
     return (
       <div className="container page narrow">
         <div className="card center">
-          <div className="big-icon">🔍</div>
+          
           <h2>{error}</h2>
           <Link to="/stories" className="btn btn-primary">Browse stories</Link>
         </div>
@@ -88,7 +98,7 @@ export default function StoryDetail() {
   const Player = story.media_type === 'video' ? 'video' : 'audio';
 
   return (
-    <div className="container page narrow">
+    <div className="container page narrow wide-related">
       <p><Link to="/stories">← All stories</Link></p>
 
       {story.status !== 'approved' && (
@@ -99,15 +109,25 @@ export default function StoryDetail() {
       )}
 
       <article className="card">
+        <span className="kind-pill">{story.media_type === 'video' ? 'Video story' : 'Audio story'}</span>
         <h1>{story.title}</h1>
         <p className="story-meta">
           {[story.region, story.language, story.theme].filter(Boolean).join(' · ')}
         </p>
 
-        <Player
-          src={mediaSrc(story)} controls preload="metadata" onPlay={onPlay}
-          className={story.media_type === 'video' ? 'media-box' : 'audio-player'}
-        />
+        {story.media_type === 'video' ? (
+          <div className="video-frame">
+            <Player src={mediaSrc(story)} controls preload="metadata" onPlay={onPlay} className="media-box" />
+          </div>
+        ) : (
+          <div className="player-card">
+            <Waveform seed={story.id} bars={96} progress={progress} />
+            <audio
+              src={mediaSrc(story)} controls preload="metadata" onPlay={onPlay}
+              onTimeUpdate={(e) => setProgress(e.target.duration ? e.target.currentTime / e.target.duration : 0)}
+            />
+          </div>
+        )}
 
         {story.description && <p className="story-desc">{story.description}</p>}
 
@@ -115,7 +135,7 @@ export default function StoryDetail() {
           {story.narrator_name && <><dt>Narrator</dt><dd>{story.narrator_name}{story.narrator_age_group ? ` (${story.narrator_age_group})` : ''}</dd></>}
           <dt>Shared by</dt><dd>{story.contributor_name}</dd>
           <dt>Added on</dt><dd>{fmtDate(story.created_at)}</dd>
-          <dt>Engagement</dt><dd>▶ {story.plays} plays · 👁 {story.views} views</dd>
+          <dt>Engagement</dt><dd>{story.plays} plays · {story.views} views</dd>
         </dl>
 
         {story.status === 'approved' && (
@@ -135,6 +155,15 @@ export default function StoryDetail() {
           </div>
         )}
       </article>
+
+      {related.length > 0 && (
+        <section className="related">
+          <h2 className="section-title">More from {story.region}</h2>
+          <div className="grid grid-3">
+            {related.map((r) => <StoryCard key={r.id} story={r} />)}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

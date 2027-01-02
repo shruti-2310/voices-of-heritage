@@ -89,8 +89,8 @@ export default function Upload() {
         <section className="card">
           <h2>Step 1 · The recording</h2>
           <div className="seg">
-            <button type="button" className={mode === 'file' ? 'on' : ''} onClick={() => switchMode('file')}>📁 Upload a file</button>
-            <button type="button" className={mode === 'record' ? 'on' : ''} onClick={() => switchMode('record')}>🎙️ Record now</button>
+            <button type="button" className={mode === 'file' ? 'on' : ''} onClick={() => switchMode('file')}>Upload a file</button>
+            <button type="button" className={mode === 'record' ? 'on' : ''} onClick={() => switchMode('record')}>Record now</button>
           </div>
 
           {mode === 'file' ? (

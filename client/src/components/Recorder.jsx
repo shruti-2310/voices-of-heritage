@@ -80,8 +80,8 @@ export default function Recorder({ onRecorded }) {
       {state === 'idle' && (
         <>
           <div className="seg">
-            <button type="button" className={kind === 'audio' ? 'on' : ''} onClick={() => setKind('audio')}>🎙️ Audio only</button>
-            <button type="button" className={kind === 'video' ? 'on' : ''} onClick={() => setKind('video')}>🎥 Video</button>
+            <button type="button" className={kind === 'audio' ? 'on' : ''} onClick={() => setKind('audio')}>Audio only</button>
+            <button type="button" className={kind === 'video' ? 'on' : ''} onClick={() => setKind('video')}>Video</button>
           </div>
           <button type="button" className="btn btn-primary btn-lg rec-btn" onClick={start}>● Start recording</button>
         </>

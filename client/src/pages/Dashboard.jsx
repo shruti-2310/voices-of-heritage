@@ -42,7 +42,7 @@ export default function Dashboard() {
 
           {stories.length === 0 ? (
             <div className="card center">
-              <div className="big-icon">🎤</div>
+              
               <h3>You have not shared a story yet</h3>
               <p className="muted">Ask an elder in your family for a memory, and record it.</p>
               <Link to="/upload" className="btn btn-primary">Share your first story</Link>
@@ -52,8 +52,8 @@ export default function Dashboard() {
               <div className="my-story-main">
                 <h3><Link to={`/stories/${s.id}`}>{s.title}</Link></h3>
                 <p className="story-meta">
-                  {s.media_type === 'video' ? '🎥 Video' : '🎧 Audio'} · {fmtDate(s.created_at)}
-                  {s.status === 'approved' && ` · ▶ ${s.plays} · 👁 ${s.views}${s.rating_count ? ` · ★ ${s.avg_rating} (${s.rating_count})` : ''}`}
+                  {s.media_type === 'video' ? 'Video' : 'Audio'} · {fmtDate(s.created_at)}
+                  {s.status === 'approved' && ` · ${s.plays} plays · ${s.views} views${s.rating_count ? ` · ★ ${s.avg_rating} (${s.rating_count})` : ''}`}
                 </p>
                 <StatusBadge status={s.status} />
                 {s.status === 'rejected' && s.admin_note && <p className="alert alert-error note">Admin note: {s.admin_note}</p>}

@@ -39,12 +39,12 @@ export default function Register() {
         <div className="role-pick">
           <label className={`role-opt ${form.role === 'contributor' ? 'active' : ''}`}>
             <input type="radio" name="role" value="contributor" checked={form.role === 'contributor'} onChange={set('role')} />
-            <strong>🎤 Contributor</strong>
+            <strong>Contributor</strong>
             <span>I want to share stories</span>
           </label>
           <label className={`role-opt ${form.role === 'listener' ? 'active' : ''}`}>
             <input type="radio" name="role" value="listener" checked={form.role === 'listener'} onChange={set('role')} />
-            <strong>🎧 Listener</strong>
+            <strong>Listener</strong>
             <span>I want to listen and learn</span>
           </label>
         </div>

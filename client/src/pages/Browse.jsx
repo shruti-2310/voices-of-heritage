@@ -46,7 +46,12 @@ export default function Browse() {
   return (
     <div className="container page">
       <h1>Story archive</h1>
-      <p className="muted">Listen to voices from different regions, languages and generations.</p>
+      <p className="muted">Listen to and watch voices from different regions, languages and generations.</p>
+      <div className="format-chips" role="group" aria-label="Format">
+        {[['', 'All stories'], ['audio', 'Audio'], ['video', 'Video']].map(([v, l]) => (
+          <button key={v} type="button" className={`fchip ${get('type') === v ? 'on' : ''}`} onClick={() => update({ type: v })}>{l}</button>
+        ))}
+      </div>
 
       <form className="card filters" onSubmit={(e) => { e.preventDefault(); update({ q: text.trim() }); }}>
         <div className="search-row">
@@ -80,7 +85,7 @@ export default function Browse() {
         <p className="muted">Loading stories…</p>
       ) : data.stories.length === 0 ? (
         <div className="card center">
-          <div className="big-icon">📭</div>
+          
           <h3>No stories found</h3>
           <p className="muted">{hasFilters ? 'Try a different search or clear the filters.' : 'No stories have been published yet.'}</p>
         </div>

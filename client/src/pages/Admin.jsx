@@ -4,11 +4,11 @@ import { api, mediaSrc } from '../api';
 import { StatusBadge, fmtDate } from '../components/StoryCard';
 
 const TABS = [
-  ['overview', '📊 Overview'],
-  ['review', '📝 Review queue'],
-  ['stories', '📚 All stories'],
-  ['categories', '🏷️ Categories & tags'],
-  ['users', '👥 Users'],
+  ['overview', 'Overview'],
+  ['review', 'Review queue'],
+  ['stories', 'All stories'],
+  ['categories', 'Categories & tags'],
+  ['users', 'Users'],
 ];
 
 export default function Admin() {
@@ -80,7 +80,7 @@ function Overview() {
         <h3>Most popular stories</h3>
         {s.top_stories.length === 0 ? <p className="muted">No published stories yet</p> : (
           <ol>{s.top_stories.map((t) => (
-            <li key={t.id}><Link to={`/stories/${t.id}`}>{t.title}</Link> — ▶ {t.plays} · 👁 {t.views}</li>
+            <li key={t.id}><Link to={`/stories/${t.id}`}>{t.title}</Link> — {t.plays} plays · {t.views} views</li>
           ))}</ol>
         )}
       </div>
@@ -124,7 +124,7 @@ function Review() {
             {s.description && <p>{s.description}</p>}
             <p className="muted">
               Narrator: {s.narrator_name || 'not given'}{s.narrator_age_group ? ` (${s.narrator_age_group})` : ''} ·
-              Consent: {s.consent_given ? '✅ confirmed' : '❌ missing'}
+              Consent: {s.consent_given ? 'confirmed' : 'missing'}
               {s.tags.length > 0 && ` · Tags: ${s.tags.join(', ')}`}
             </p>
             <label htmlFor={`n${s.id}`}>Note to contributor <small>(required when rejecting)</small></label>
