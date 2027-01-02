@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, mediaSrc } from '../api';
 import { useAuth } from '../AuthContext';
-import { StatusBadge, Stars, fmtDate } from '../components/StoryCard';
+import { StatusBadge, Stars, fmtDate, fmtDuration, sourceOf } from '../components/StoryCard';
 import Waveform from '../components/Waveform';
 import StoryCard from '../components/StoryCard';
 
@@ -99,7 +99,7 @@ export default function StoryDetail() {
 
   return (
     <div className="container page narrow wide-related">
-      <p><Link to="/stories">← All stories</Link></p>
+      <p><Link to={story.media_type === 'video' ? '/watch' : '/stories'}>← {story.media_type === 'video' ? 'All videos' : 'All stories'}</Link></p>
 
       {story.status !== 'approved' && (
         <div className={`alert ${story.status === 'rejected' ? 'alert-error' : 'alert-warn'}`}>
@@ -109,7 +109,7 @@ export default function StoryDetail() {
       )}
 
       <article className="card">
-        <span className="kind-pill">{story.media_type === 'video' ? 'Video story' : 'Audio story'}</span>
+        <span className="kind-pill">{story.media_type === 'video' ? 'Video story' : 'Audio story'}{story.duration_seconds > 0 && ` · ${fmtDuration(story.duration_seconds)}`}</span>
         <h1>{story.title}</h1>
         <p className="story-meta">
           {[story.region, story.language, story.theme].filter(Boolean).join(' · ')}
@@ -129,11 +129,19 @@ export default function StoryDetail() {
           </div>
         )}
 
+        {story.media_type === 'video' && (
+          <div className={`source-note src-${story.source_type || 'interview'}`}>
+            <b>{sourceOf(story).label}</b>
+            <span>{story.credit || sourceOf(story).note}</span>
+            {story.source_url && <a href={story.source_url} target="_blank" rel="noopener noreferrer">View original source ↗</a>}
+          </div>
+        )}
+
         {story.description && <p className="story-desc">{story.description}</p>}
 
         <dl className="facts">
           {story.narrator_name && <><dt>Narrator</dt><dd>{story.narrator_name}{story.narrator_age_group ? ` (${story.narrator_age_group})` : ''}</dd></>}
-          <dt>Shared by</dt><dd>{story.contributor_name}</dd>
+          <dt>Shared by</dt><dd>{story.storyteller_id ? <Link to={`/storytellers/${story.storyteller_id}`}>{story.contributor_name}</Link> : story.contributor_name}</dd>
           <dt>Added on</dt><dd>{fmtDate(story.created_at)}</dd>
           <dt>Engagement</dt><dd>{story.plays} plays · {story.views} views</dd>
         </dl>

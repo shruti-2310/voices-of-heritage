@@ -42,6 +42,7 @@ export default function Layout() {
           <nav className={`nav ${open ? 'open' : ''}`}>
             <NavLink to="/" end onClick={close}>Home</NavLink>
             <NavLink to="/stories" onClick={close}>Stories</NavLink>
+            <NavLink to="/watch" onClick={close}>Watch</NavLink>
             <NavLink to="/about" onClick={close}>About &amp; Guidelines</NavLink>
             {user?.role === 'contributor' && <NavLink to="/dashboard" onClick={close}>My Stories</NavLink>}
             {user?.role === 'contributor' && <NavLink to="/upload" onClick={close}>Share a Story</NavLink>}
@@ -82,7 +83,7 @@ export default function Layout() {
             <p className="muted">Every story is shared with the consent of the narrator.</p>
           </div>
           <p className="muted">
-            <Link to="/stories">Stories</Link> · <Link to="/about">About &amp; Guidelines</Link> · <Link to="/register">Join us</Link>
+            <Link to="/stories">Stories</Link> · <Link to="/watch">Watch</Link> · <Link to="/about">About &amp; Guidelines</Link> · <Link to="/register">Join us</Link>
           </p>
         </div>
       </footer>

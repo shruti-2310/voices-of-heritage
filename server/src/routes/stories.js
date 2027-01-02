@@ -50,7 +50,13 @@ function shape(row, viewer) {
   if (!row) return null;
   const { tags, media_path, ...rest } = row;
   if (!isPrivileged(viewer, row)) { delete rest.admin_note; delete rest.user_id; }
-  return { ...rest, media_url: storage.mediaUrl(media_path), tags: tags ? tags.split(',') : [] };
+  return {
+    ...rest,
+    storyteller_id: row.user_id, // public id used for the storyteller profile page
+    media_url: storage.mediaUrl(media_path),
+    thumb_url: row.media_type === 'video' ? `/api/media/${media_path}/thumb` : null,
+    tags: tags ? tags.split(',') : [],
+  };
 }
 
 async function saveTags(t, storyId, raw) {
@@ -88,6 +94,10 @@ router.get('/stories', async (req, res) => {
   if (language) { where.push('s.language = ?'); args.push(language); }
   if (theme) { where.push('s.theme = ?'); args.push(theme); }
   if (['audio', 'video'].includes(type)) { where.push('s.media_type = ?'); args.push(type); }
+  // footage = open-licensed clips, ai = AI-generated, interview = recordings by storytellers themselves
+  const { source } = req.query;
+  if (source === 'interview') where.push("(s.source_type IS NULL OR s.source_type = 'interview')");
+  else if (['footage', 'ai'].includes(source)) { where.push('s.source_type = ?'); args.push(source); }
   if (tag) {
     where.push('EXISTS (SELECT 1 FROM story_tags st JOIN tags t ON t.id = st.tag_id WHERE st.story_id = s.id AND t.name = ?)');
     args.push(String(tag).toLowerCase());
@@ -146,6 +156,24 @@ router.get('/media/:file', optionalAuth, async (req, res) => {
   const row = await db.get('SELECT user_id, status FROM stories WHERE media_path = ?', req.params.file);
   if (!row || (row.status !== 'approved' && !isPrivileged(req.user, row))) return res.status(404).json({ error: 'File not found' });
   await storage.send(req, res, req.params.file, row.status === 'approved');
+});
+
+// Still image for a video card. Published videos only.
+router.get('/media/:file/thumb', async (req, res) => {
+  const row = await db.get("SELECT media_type FROM stories WHERE media_path = ? AND status = 'approved'", req.params.file);
+  if (!row || row.media_type !== 'video') return res.status(404).json({ error: 'File not found' });
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.redirect(302, storage.thumbUrl(req.params.file));
+});
+
+// Public profile of a storyteller with their published stories
+router.get('/storytellers/:id', async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.id)) return res.status(404).json({ error: 'Storyteller not found' });
+  const u = await db.get("SELECT id, name, region, language, age_group, created_at FROM users WHERE id = ? AND role = 'contributor' AND is_active = 1", req.params.id);
+  if (!u) return res.status(404).json({ error: 'Storyteller not found' });
+  const rows = await db.all(`${BASE_SELECT} WHERE s.user_id = ? AND s.status = 'approved' ORDER BY s.created_at DESC, s.id DESC`, u.id);
+  if (!rows.length) return res.status(404).json({ error: 'Storyteller not found' });
+  res.json({ storyteller: u, stories: rows.map((x) => shape(x, null)) });
 });
 
 // Engagement counters (approved stories only)
@@ -208,9 +236,9 @@ router.post('/stories', requireAuth, requireRole('contributor'), upload.single('
 
   const media_type = file.mimetype.startsWith('video/') && b.media_type !== 'audio' ? 'video' : 'audio';
 
-  let stored;
+  let stored, duration = null;
   try {
-    stored = await storage.upload(file.path);
+    ({ name: stored, duration } = await storage.uploadInfo(file.path));
   } catch (e) {
     console.error('Upload failed:', e.message);
     return fail(e.http_code === 400 ? 400 : 502,
@@ -224,11 +252,11 @@ router.post('/stories', requireAuth, requireRole('contributor'), upload.single('
       const row = await t.get(
         `INSERT INTO stories
          (user_id, title, description, media_path, media_type, region, language, theme,
-          narrator_name, narrator_age_group, consent_given)
-         VALUES (?,?,?,?,?,?,?,?,?,?,1) RETURNING id`,
+          narrator_name, narrator_age_group, consent_given, duration_seconds)
+         VALUES (?,?,?,?,?,?,?,?,?,?,1,?) RETURNING id`,
         req.user.id, title, clean(b.description, 3000), stored, media_type,
         clean(b.region, 100), clean(b.language, 100), clean(b.theme, 100),
-        clean(b.narrator_name, 100), clean(b.narrator_age_group, 50));
+        clean(b.narrator_name, 100), clean(b.narrator_age_group, 50), duration);
       await saveTags(t, row.id, b.tags);
       return row.id;
     });

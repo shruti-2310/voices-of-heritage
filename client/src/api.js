@@ -16,6 +16,9 @@ export function mediaSrc(story) {
   return `${url}?token=${encodeURIComponent(token)}`;
 }
 
+// Full URL for a backend path such as a video thumbnail
+export const assetUrl = (p) => (p ? `${API_BASE}${p}` : undefined);
+
 export async function api(path, { method = 'GET', body, formData } = {}) {
   const headers = {};
   const token = getToken();

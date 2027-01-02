@@ -104,6 +104,12 @@ CREATE TABLE IF NOT EXISTS ratings (
   PRIMARY KEY (story_id, user_id)
 );
 
+-- Video section: length of the recording, and where a video comes from / who to credit
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS duration_seconds INTEGER;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS source_type TEXT;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS credit TEXT;
+ALTER TABLE stories ADD COLUMN IF NOT EXISTS source_url TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_stories_status ON stories(status);
 CREATE INDEX IF NOT EXISTS idx_stories_user ON stories(user_id);
 `;

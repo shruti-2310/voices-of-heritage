@@ -24,12 +24,27 @@ const signedUrl = (name) => {
   return cloudinary.url(publicId, { ...OPTS, format, sign_url: true });
 };
 
+// A still image from the video (25% in), 640x360, signed like the video itself
+const thumbUrl = (name) => {
+  const { publicId } = split(name);
+  return cloudinary.url(publicId, {
+    ...OPTS, format: 'jpg', sign_url: true,
+    transformation: [{ start_offset: '25p', width: 640, height: 360, crop: 'fill', gravity: 'auto' }],
+  });
+};
+
 module.exports = {
-  // Upload a local temp file; returns the name to keep in the database
-  async upload(filePath) {
+  thumbUrl,
+  // Upload a local temp file; returns the stored name and the length in seconds (if known)
+  async uploadInfo(filePath) {
     const id = crypto.randomUUID();
     const result = await cloudinary.uploader.upload(filePath, { ...OPTS, public_id: `${FOLDER}/${id}`, timeout: 600000 });
-    return `${id}.${result.format}`;
+    return { name: `${id}.${result.format}`, duration: result.duration ? Math.round(result.duration) : null };
+  },
+
+  // Same, but returns only the name to keep in the database
+  async upload(filePath) {
+    return (await module.exports.uploadInfo(filePath)).name;
   },
 
   // URL the browser uses. Always goes through the permission-checked /api/media route.
